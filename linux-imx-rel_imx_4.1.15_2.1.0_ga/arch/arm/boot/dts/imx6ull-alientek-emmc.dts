@@ -64,6 +64,16 @@
 		status = "okay";
 	};
 
+	key{
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "atkalpha-key";
+		pinctrl_names = "default";
+		pinctrl-0 = <&pinctrl_key>;
+		key-gpio = <&gpio1 18 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+
 	alphaled {
 		#address-cells = <1>;
 		#size-cells = <1>;
@@ -336,6 +346,12 @@
 		pinctrl_led: ledgrp{
 			fsl,pins  = <
 				MX6UL_PAD_GPIO1_IO03__GPIO1_IO03	0x10B0 /* LED0 */
+			>;
+		};
+		
+		pinctrl_key: keygrp{
+			fsl,pins  = <
+				MX6UL_PAD_UART1_CTS_B__GPIO1_IO18	0xF080 /* KEY0 */
 			>;
 		};
 
