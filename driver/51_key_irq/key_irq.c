@@ -33,7 +33,7 @@ Copyright (C), 2026-2040    , Hang Zhou Chang Chuan Co., Ltd.
 #define KEY_PRESS       0           //按键按下
 #define KEY_RELEASE     1           //按键释放
 
-#define FIFO_ITEMS 512              /* 元素个数，必须是 2 的幂 */
+#define FIFO_ITEMS      256         /* 元素个数，必须是 2 的幂 */
 
 struct irp_key_desc{
     int gpio;                                       //gpio
@@ -42,7 +42,7 @@ struct irp_key_desc{
 
     struct timer_list timer;    //定时器
 
-    DECLARE_KFIFO_PTR(fifo, u32);   /* 只声明元数据，缓冲区待 alloc */
+    DECLARE_KFIFO_PTR(fifo, s32);   /* 只声明元数据，缓冲区待 alloc */
 };
 
 struct gpio_key_info{
@@ -79,13 +79,22 @@ static struct gpio_key_info g_gpio_key_info;
 
 static int gpio_key_open(struct inode *node, struct file *file)
 {
+    int i = 0;
+
     file->private_data = &g_gpio_key_info;
+
+    for (i = 0; i < KEY_COUNT; i++)     //清除之前的数据
+    {
+        kfifo_reset(&g_gpio_key_info.irp_key_desc[i].fifo);
+    }
+
     return 0;
 }
 
 static int gpio_key_release(struct inode *node, struct file *file)
 {
     file->private_data = NULL;
+
     return 0;
 }
 
@@ -97,28 +106,29 @@ static ssize_t gpio_key_write(struct file *file, const char __user *buffer, size
 static ssize_t gpio_key_read(struct file *file, char __user * buffer, size_t size, loff_t * pos)
 {
     int ret = 0;
-    unsigned int copied;
+    unsigned int copied = 0;
     struct gpio_key_info* key_info = file->private_data;
 
-    if(key_info == NULL || buffer == NULL || size < 1)
+    if(key_info == NULL || buffer == NULL || size < sizeof(s32))
     {
         printk(KERN_ERR "%s: input param is error, key_info = %p, buffer = %p, size = %d\n", __func__, key_info, buffer, size);
         return -EINVAL;
     }
 
-    if (kfifo_is_empty(&key_info->irp_key_desc[0].fifo))
+    //默认读取第一个按键的值
+    if (kfifo_is_empty(&key_info->irp_key_desc[0].fifo))      
     {
         return -EAGAIN;
     }
 
-    ret = kfifo_to_user(&key_info->irp_key_desc[0].fifo, buffer, 1, &copied);
+    ret = kfifo_to_user(&key_info->irp_key_desc[0].fifo, buffer, sizeof(u32), &copied);
     if (ret)
     {
         printk(KERN_ERR "%s: kfifo_to_user failed\n", __func__);
         return -EFAULT;
     }
 
-    return sizeof(u32);
+    return copied;
 }
 
 static void timer_callback_func(unsigned long arg)
@@ -161,7 +171,7 @@ static void timer_init(struct irp_key_desc* irp_key_desc)
     irp_key_desc->timer.function = timer_callback_func;
     irp_key_desc->timer.data = (unsigned long)irp_key_desc;
 
-    add_timer(&irp_key_desc->timer);      //注册定时器
+    // add_timer(&irp_key_desc->timer);      //注册定时器，且定时器回调函数在下一个 tick 就被执行，故不直接添加
 }
 
 static irqreturn_t key_irq_call_back_dunc(int irp, void *dev)
@@ -254,8 +264,6 @@ static int __init gpio_init(void)
             goto of_get_named_gpio_error;
         }
 
-        of_node_put(np);        //减少设备树节点（Device Tree Node）的引用计数
-
         printk(KERN_INFO "key_gpio[%d] = %d\n", i, g_gpio_key_info.irp_key_desc[i].gpio);
 
         memset(gpio_names, 0, sizeof gpio_names);
@@ -270,7 +278,9 @@ static int __init gpio_init(void)
         gpio_direction_input(g_gpio_key_info.irp_key_desc[i].gpio);    
         // atomic_set(&g_gpio_key_info.key_input_value, KEY_RELEASE);  //设置按键的初始状态为释放状态
     }
-    
+
+    of_node_put(np);        //减少设备树节点（Device Tree Node）的引用计数
+
     for (i = 0; i < KEY_COUNT; i++)
     {
         g_gpio_key_info.irp_key_desc[i].irp_num = -1;
@@ -359,14 +369,16 @@ static void __exit gpio_exit(void)
 
     for (i = 0; i < KEY_COUNT; i++)     
     {
-        kfifo_free(&g_gpio_key_info.irp_key_desc[i].fifo);
-
         //释放中断号
         if(g_gpio_key_info.irp_key_desc[i].irp_num >= 0)
         {
             free_irq(g_gpio_key_info.irp_key_desc[i].irp_num, g_gpio_key_info.irp_key_desc + i);
             g_gpio_key_info.irp_key_desc[i].irp_num = -1;
         }
+
+        kfifo_free(&g_gpio_key_info.irp_key_desc[i].fifo);
+
+        del_timer_sync(&g_gpio_key_info.irp_key_desc[i].timer);
 
         //释放gpio
         if(g_gpio_key_info.irp_key_desc[i].gpio >= 0)

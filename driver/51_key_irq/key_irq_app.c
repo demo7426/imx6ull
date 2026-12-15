@@ -28,7 +28,7 @@ int main(int argc, char* argv[])
 {
     int ret = 0;
     int fd = -1;
-    char data = 0;
+    int data = -1;
     int counter = 0;        //计数器
 
     fd = open(KEY_NAME, O_RDWR);
@@ -40,12 +40,12 @@ int main(int argc, char* argv[])
 
     while(1)
     {
+        data = -1;
         if(read(fd, &data, sizeof data) == sizeof data && data == KEY_PRESS)
         {
             ++counter;
             printf("Key is pressed, counter = %d\n", counter);
         }
-        usleep(1000);
     }
 
     close(fd);
