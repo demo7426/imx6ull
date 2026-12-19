@@ -12,6 +12,12 @@ Copyright (C), 2026-2040    , Hang Zhou Chang Chuan Co., Ltd.
           1) 此为模板第一个版本；
       版本:V1.0
 
+  2.  日期: 2026.12.19
+      作者: 钱锐
+      内容:
+          1) 新增扩展自定义等待队列实现阻塞式IO驱动；
+      版本:V1.1
+
 *************************************************/
 
 #include <linux/device.h>
@@ -45,7 +51,7 @@ struct irp_key_desc{
 
     DECLARE_KFIFO_PTR(fifo, s32);   /* 只声明元数据，缓冲区待 alloc */
 
-    wait_queue_head_t wait;
+    wait_queue_head_t wait;     //等待队列头
 };
 
 struct gpio_key_info{
@@ -119,11 +125,34 @@ static ssize_t gpio_key_read(struct file *file, char __user * buffer, size_t siz
     }
 
     //默认读取第一个按键的值
+
+#if 0
     ret = wait_event_interruptible(key_info->irp_key_desc[0].wait, !kfifo_is_empty(&key_info->irp_key_desc[0].fifo));
     if(ret)
     {
         return -EAGAIN;
     }
+#else   //自定义等待队列项
+    
+    while(kfifo_is_empty(&key_info->irp_key_desc[0].fifo))      //防止被虚假唤醒
+    {
+        DECLARE_WAITQUEUE(wait, current);                           //定义一个等待队列项
+
+        add_wait_queue(&key_info->irp_key_desc[0].wait, &wait);     //将等待队列项添加到等待队列中
+        __set_current_state(TASK_INTERRUPTIBLE);                    //设置当前任务状态为TASK_INTERRUPTIBLE，可以被信息打断
+        schedule();             //睡眠当前任务，等待后续被唤醒
+
+        __set_current_state(TASK_RUNNING);                          //设置当前任务状态为TASK_RUNNING（正在运行）
+        remove_wait_queue(&key_info->irp_key_desc[0].wait, &wait);  //将等待队列项从等待队列中移除
+
+        if(signal_pending(current))
+        {
+            //被外部信号唤醒
+            return -ERESTARTSYS;
+        }
+    }
+
+#endif
 
     ret = kfifo_to_user(&key_info->irp_key_desc[0].fifo, buffer, sizeof(u32), &copied);
     if (ret)
